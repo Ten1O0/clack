@@ -11,18 +11,33 @@ enum InputStatus: Equatable {
 enum InputEvent: Equatable, Sendable {
     case key(code: UInt16, stroke: Stroke)
     case click(primary: Bool, stroke: Stroke)
+    /// One detent of the scroll wheel (or its trackpad equivalent).
+    case scroll
 }
 
 @MainActor
 final class InputMonitor {
     var onEvent: ((InputEvent) -> Void)?
+    /// Drops events posted by software (text expanders, macros, scripts) instead of a physical device.
+    var ignoresSynthetic = true
+
+    private struct Tap {
+        let port: CFMachPort
+        let source: CFRunLoopSource
+    }
 
     private static let log = Logger(subsystem: "local.tacto.keyboard", category: "Input")
     private static let keyMask = mask(for: [.keyDown, .keyUp])
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
-    private var listensForClicks = false
+    private static let clickTypes: [CGEventType] = [
+        .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
+    ]
+    /// Keys only: Quartz can silently drop key events from a tap that also requests mouse events.
+    private var keyboardTap: Tap?
+    /// Clicks and scroll, in a tap of their own so they can never take the keyboard down with them.
+    private var pointerTap: Tap?
+    private var pointerConfig = (clicks: false, scroll: false)
     private var input = InputState()
+    private var scrollTicker = ScrollTicker()
     private var lastAuthorization: (hid: IOHIDAccessType, quartz: Bool)?
     private var lastFailure: String?
     private var sawKeyPress = false
@@ -31,28 +46,66 @@ final class InputMonitor {
         _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
     }
 
-    func start(clicks: Bool) -> InputStatus {
+    func start(clicks: Bool, scroll: Bool = false) -> InputStatus {
         guard hasListenAccess() else {
             stop()
             return .needsPermission
         }
-        if let tap, CFMachPortIsValid(tap), clicks == listensForClicks, CGEvent.tapIsEnabled(tap: tap) {
-            return .listening
+        if !Self.isRunning(keyboardTap) {
+            stop()
+            guard let tap = makeTap([.keyDown, .keyUp, .flagsChanged]) else {
+                return failed("Quartz could not create an input listener")
+            }
+            keyboardTap = tap
+            guard Self.isRunning(tap), Self.hasKeyboardEvents() else {
+                stop()
+                return failed("Quartz did not enable key-down and key-up delivery")
+            }
+            lastFailure = nil
+            Self.log.notice("Keyboard listener attached")
         }
+        updatePointerTap(clicks: clicks, scroll: scroll)
+        return .listening
+    }
 
-        stop()
-        var types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged]
-        if clicks {
-            types += [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp]
+    func stop() {
+        remove(keyboardTap)
+        remove(pointerTap)
+        keyboardTap = nil
+        pointerTap = nil
+        pointerConfig = (false, false)
+        input = InputState()
+        scrollTicker = ScrollTicker()
+        sawKeyPress = false
+    }
+
+    /// Keeps the pointer tap in line with the click and scroll settings. A failure only
+    /// silences clicks and scroll: the keyboard keeps working.
+    private func updatePointerTap(clicks: Bool, scroll: Bool) {
+        if pointerConfig == (clicks, scroll), clicks || scroll ? Self.isRunning(pointerTap) : pointerTap == nil {
+            return
         }
-        guard let tap = CGEvent.tapCreate(
+        remove(pointerTap)
+        pointerTap = nil
+        pointerConfig = (clicks, scroll)
+        guard clicks || scroll else { return }
+        let types = (clicks ? Self.clickTypes : []) + (scroll ? [.scrollWheel] : [])
+        if let tap = makeTap(types), Self.isRunning(tap) {
+            pointerTap = tap
+        } else {
+            Self.log.error("Quartz could not attach the click and scroll listener")
+        }
+    }
+
+    private func makeTap(_ types: [CGEventType]) -> Tap? {
+        guard let port = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .listenOnly,
             eventsOfInterest: Self.mask(for: types),
             callback: { _, type, event, context in
                 if let context {
-                    // This tap is installed exclusively on the main run loop.
+                    // Both taps are installed exclusively on the main run loop.
                     MainActor.assumeIsolated {
                         Unmanaged<InputMonitor>.fromOpaque(context).takeUnretainedValue().handle(type, event)
                     }
@@ -60,33 +113,25 @@ final class InputMonitor {
                 return Unmanaged.passUnretained(event)
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else { return failed("Quartz could not create an input listener") }
-        guard let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
-            CFMachPortInvalidate(tap)
-            return failed("Quartz could not attach the input listener to the run loop")
+        ) else { return nil }
+        guard let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
+            CFMachPortInvalidate(port)
+            return nil
         }
-
-        self.tap = tap
-        self.source = source
-        listensForClicks = clicks
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        guard CGEvent.tapIsEnabled(tap: tap), Self.hasKeyboardEvents() else {
-            stop()
-            return failed("Quartz did not enable key-down and key-up delivery")
-        }
-        lastFailure = nil
-        Self.log.notice("Keyboard listener attached")
-        return .listening
+        CGEvent.tapEnable(tap: port, enable: true)
+        return Tap(port: port, source: source)
     }
 
-    func stop() {
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap { CFMachPortInvalidate(tap) }
-        tap = nil
-        source = nil
-        input = InputState()
-        sawKeyPress = false
+    private func remove(_ tap: Tap?) {
+        guard let tap else { return }
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), tap.source, .commonModes)
+        CFMachPortInvalidate(tap.port)
+    }
+
+    private static func isRunning(_ tap: Tap?) -> Bool {
+        guard let tap else { return false }
+        return CFMachPortIsValid(tap.port) && CGEvent.tapIsEnabled(tap: tap.port)
     }
 
     private func hasListenAccess() -> Bool {
@@ -125,7 +170,11 @@ final class InputMonitor {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             input = InputState()
-            if let tap, hasListenAccess() { CGEvent.tapEnable(tap: tap, enable: true) }
+            guard hasListenAccess() else { return }
+            for tap in [keyboardTap, pointerTap].compactMap(\.self) { CGEvent.tapEnable(tap: tap.port, enable: true) }
+        case _ where ignoresSynthetic
+            && InputFilter.isSynthetic(sourceStateID: event.getIntegerValueField(.eventSourceStateID)):
+            break
         case .keyDown, .keyUp, .flagsChanged:
             let keyboardType = Int16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeyboardType))
             let code = InputState.physicalKeyCode(
@@ -145,6 +194,13 @@ final class InputMonitor {
             let button = event.getIntegerValueField(.mouseEventButtonNumber)
             if let stroke = input.clickStroke(type, button: button) {
                 onEvent?(.click(primary: button == 0, stroke: stroke))
+            }
+        case .scrollWheel:
+            let delta = Double(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1))
+            let momentum = event.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0
+            let time = Double(event.timestamp) / 1_000_000_000
+            if scrollTicker.feed(deltaPoints: delta, momentum: momentum, at: time) {
+                onEvent?(.scroll)
             }
         default:
             break
@@ -214,5 +270,27 @@ struct InputState {
         }
         if flags.rawValue & pair != 0 { return flags.rawValue & side != 0 }
         return flags.contains(aggregate)
+    }
+}
+
+/// Turns a stream of scroll deltas into discrete ticks, like the detents of a wheel.
+struct ScrollTicker {
+    /// Scrolled distance, in points, that makes one tick.
+    static let pointsPerTick = 12.0
+    /// Shortest gap between two ticks, so fast scrolling doesn't turn into a buzz.
+    static let minimumInterval: TimeInterval = 0.035
+
+    private var accumulated = 0.0
+    private var lastTick: TimeInterval = -.infinity
+
+    /// Adds a scroll event; returns whether it completes a tick. Inertial (momentum) scrolling
+    /// after the fingers leave the trackpad is ignored.
+    mutating func feed(deltaPoints: Double, momentum: Bool, at time: TimeInterval) -> Bool {
+        guard !momentum, deltaPoints.isFinite else { return false }
+        accumulated += abs(deltaPoints)
+        guard accumulated >= Self.pointsPerTick, time - lastTick >= Self.minimumInterval else { return false }
+        accumulated -= Self.pointsPerTick
+        lastTick = time
+        return true
     }
 }

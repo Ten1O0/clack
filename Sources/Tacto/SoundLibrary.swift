@@ -1,5 +1,5 @@
 enum SoundKey: String, Hashable {
-    case standard, space, enter, delete, modifier, primaryClick, secondaryClick
+    case standard, space, enter, delete, modifier, primaryClick, secondaryClick, scroll
 
     init(keyCode: UInt16) {
         switch keyCode {
@@ -11,7 +11,8 @@ enum SoundKey: String, Hashable {
         }
     }
 
-    var isClick: Bool { self == .primaryClick || self == .secondaryClick }
+    /// Pointer sounds (clicks and scroll ticks): they skip the keyboard tuning and play centred.
+    var isClick: Bool { self == .primaryClick || self == .secondaryClick || self == .scroll }
 }
 
 enum Stroke: CaseIterable, Hashable, Sendable {
