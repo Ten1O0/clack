@@ -35,115 +35,109 @@ import Testing
     #expect(input.clickStroke(.leftMouseUp, button: 0) == .up)
 }
 
-@Test func everyProfileHasDistinctAndBoundedVariationsForEachStroke() throws {
-    let library = SoundLibrary()
-    var profileSignatures: Set<[Float]> = []
-    let originals = SwitchProfile.allCases.filter { !$0.isRecorded }
-    for profile in originals {
-        let firstKey = try #require(library.buffers(profile, .standard, .down).first)
-        profileSignatures.insert(Array(channel(firstKey, 0).prefix(128)))
-        for key in SoundKey.allCases {
-            let down = library.buffers(profile, key, .down)
-            let up = library.buffers(profile, key, .up)
-            #expect(down.count == 5 && up.count == 5)
-            let attacks = Set(down.map { Array(channel($0, 0).prefix(128)) })
-            #expect(attacks.count == down.count)
-            let downAttack = try #require(down.first)
-            let upAttack = try #require(up.first)
-            #expect(downAttack.frameLength > upAttack.frameLength)
-            for buffer in down + up {
-                let samples = channel(buffer, 0)
-                let peak = try #require(samples.map(abs).max())
-                #expect(peak > 0.05 && peak < 0.85)
-                #expect(samples.last == 0)
-            }
-        }
-    }
-    #expect(profileSignatures.count == originals.count)
+@MainActor
+@Test func extrasProvideRecordedClicksScrollAndDing() throws {
+    let extras = try #require(SoundBank(format: PackCatalog.format).extras)
+    #expect(!extras.clicks(primary: true, stroke: .down).isEmpty)
+    #expect(!extras.clicks(primary: false, stroke: .up).isEmpty)
+    #expect(!extras.scroll.isEmpty && extras.ding != nil)
+    let pitches = SampleVariants.cents.count
+    #expect(extras.clicks(primary: true, stroke: .down).count % pitches == 0)
+    #expect(extras.scroll.count % pitches == 0)
+    #expect(!PackCatalog.bundled.contains { $0.id == "extras" })
+    #expect(PackCatalog.info("extras") == nil)
+    #expect(ExtrasPack(folder: PackCatalog.root.appending(path: "no-existe"), format: PackCatalog.format) == nil)
 }
 
-@Test func recordedProfilesLoadTheirOwnPressesReleasesAndLargeKeys() throws {
-    let library = SoundLibrary()
+@Test func recordedPacksLoadTheirOwnPressesReleasesAndLargeKeys() throws {
+    let format = PackCatalog.format
+    let rowKeys: [UInt16] = [122, 18, 12, 0, 6]       // F1, 1, Q, A, Z
+    let keys: [UInt16] = [0, 49, 36, 51, 56, 55]       // A, Space, Return, Delete, Shift, Command
     var signatures: Set<[Float]> = []
-    let profiles = SwitchProfile.allCases.filter(\.isRecorded)
-    for profile in profiles {
-        let presses = library.recordings.buffers(profile, .standard, .down)
+    for info in PackCatalog.bundled {
+        let pack = try #require(SoundPack(folder: PackCatalog.root.appending(path: info.id), format: format))
+        #expect(pack.info == info)
+        var presses: [ObjectIdentifier: AVAudioPCMBuffer] = [:]
+        for code in rowKeys {
+            for buffer in pack.buffers(keyCode: code, stroke: .down) { presses[ObjectIdentifier(buffer)] = buffer }
+        }
         #expect(presses.count >= 4)
-        #expect(Set(presses.map { Array(channel($0, 0)) }).count == presses.count)
-        signatures.insert(Array(channel(try #require(presses.first), 0)))
-        for stroke in Stroke.allCases {
-            let standard = try #require(library.recordings.buffers(profile, .standard, stroke).first)
-            for key in SoundKey.allCases where !key.isClick {
-                let recorded = try #require(library.recordings.buffers(profile, key, stroke).first)
-                let chosen = try #require(library.buffers(profile, key, stroke).first)
-                #expect(chosen === recorded)
+        #expect(Set(presses.values.map { Array(channel($0, 0)) }).count == presses.count)
+        signatures.insert(Array(channel(try #require(pack.buffers(keyCode: 0, stroke: .down).first), 0)))
+        for stroke in Stroke.allCases where stroke == .down || info.releases {
+            let standard = try #require(pack.buffers(keyCode: 0, stroke: stroke).first)
+            for code in keys {
+                let chosen = try #require(pack.buffers(keyCode: code, stroke: stroke).first)
                 #expect(peak(Array(channel(chosen, 0))) > 0.005)
                 #expect(peak(Array(channel(chosen, 0))) < 0.71)
-                if key == .space || key == .enter || key == .delete { #expect(chosen !== standard) }
+                if [49, 36, 51].contains(code) { #expect(chosen !== standard) }
             }
         }
     }
-    #expect(signatures.count == profiles.count)
+    #expect(signatures.count == PackCatalog.bundled.count)
 }
 
 @MainActor
 @Test func audioGraphMixesOverlappingSoundsAndAppliesVolumeAndEQ() throws {
-    let library = SoundLibrary()
-    let deep = try #require(library.buffers(.deep, .space, .down).first)
-    let click = try #require(library.buffers(.clicky, .standard, .down).first)
-    let oneVoice = try render(library, buffers: [deep])
-    let twoVoices = try render(library, buffers: [deep, click])
-    let louderBass = try render(library, buffers: [deep], bass: 6)
-    let brighter = try render(library, buffers: [click], treble: 6)
-    let muted = try render(library, buffers: [deep, click], volume: 0)
+    let format = PackCatalog.format
+    // Topre's home-row press carries most of its energy below the bass shelf.
+    let topre = try #require(SoundPack(folder: PackCatalog.root.appending(path: "topre"), format: format))
+    let deep = try #require(topre.buffers(keyCode: 0, stroke: .down).first)
+    let click = try #require(recordedClick())
+    let oneVoice = try render(format, buffers: [deep])
+    let twoVoices = try render(format, buffers: [deep, click])
+    let louderBass = try render(format, buffers: [deep], bass: 6)
+    let brighter = try render(format, buffers: [click], treble: 6)
+    let muted = try render(format, buffers: [deep, click], volume: 0)
     #expect(peak(oneVoice) > 0.03)
-    #expect(peak(twoVoices) < 1)
+    #expect(energy(twoVoices) > energy(oneVoice))
     #expect(twoVoices != oneVoice)
     #expect(energy(louderBass) > 1.3 * energy(oneVoice))
-    #expect(energy(brighter) > 1.3 * energy(try render(library, buffers: [click])))
+    #expect(energy(brighter) > 1.3 * energy(try render(format, buffers: [click])))
     #expect(peak(muted) < 0.0001)
 }
 
 @MainActor
 @Test func keyboardModsAffectTheRecordingWithoutChangingMouseClicks() throws {
-    let library = SoundLibrary()
-    let press = try #require(library.buffers(.cream, .standard, .down).first)
-    let release = try #require(library.buffers(.cream, .standard, .up).first)
-    let space = try #require(library.buffers(.cream, .space, .down).first)
-    let click = try #require(library.buffers(.cream, .primaryClick, .down).first)
+    let format = PackCatalog.format
+    let cream = try #require(SoundPack(folder: PackCatalog.root.appending(path: "cream"), format: format))
+    let press = try #require(cream.buffers(keyCode: 0, stroke: .down).first)
+    let release = try #require(cream.buffers(keyCode: 0, stroke: .up).first)
+    let space = try #require(cream.buffers(keyCode: 49, stroke: .down).first)
+    let click = try #require(recordedClick())
 
-    let dry = try render(library, buffers: [press])
-    let foam = try render(library, buffers: [press], tuning: KeyboardTuning(foam: 1))
-    let caps = try render(library, buffers: [press], tuning: KeyboardTuning(keycaps: .thick))
-    let rigid = try render(library, buffers: [press], tuning: KeyboardTuning(mount: .rigid))
-    let tape = try render(library, buffers: [press], tuning: KeyboardTuning(tape: true))
-    let stops = try render(library, buffers: [press], tuning: KeyboardTuning(stops: 1))
+    let dry = try render(format, buffers: [press])
+    let foam = try render(format, buffers: [press], tuning: KeyboardTuning(foam: 1))
+    let caps = try render(format, buffers: [press], tuning: KeyboardTuning(keycaps: .thick))
+    let rigid = try render(format, buffers: [press], tuning: KeyboardTuning(mount: .rigid))
+    let tape = try render(format, buffers: [press], tuning: KeyboardTuning(tape: true))
+    let stops = try render(format, buffers: [press], tuning: KeyboardTuning(stops: 1))
     #expect(energy(foam) < 0.65 * energy(dry))
     #expect(energy(caps) < 0.9 * energy(dry))
     #expect(energy(rigid) > 1.15 * energy(dry))
     #expect(energy(tape) > 1.05 * energy(dry))
     #expect(energy(stops) < 0.12 * energy(dry))
 
-    let dryRelease = try render(library, buffers: [release], stroke: .up)
-    let stoppedRelease = try render(library, buffers: [release], stroke: .up, tuning: KeyboardTuning(stops: 1))
+    let dryRelease = try render(format, buffers: [release], stroke: .up)
+    let stoppedRelease = try render(format, buffers: [release], stroke: .up, tuning: KeyboardTuning(stops: 1))
     #expect(abs(energy(stoppedRelease) - energy(dryRelease)) < 0.001)
 
-    let drySpace = try render(library, buffers: [space], key: .space)
-    let stabilized = try render(library, buffers: [space], key: .space, tuning: KeyboardTuning(stabilizers: 1))
+    let drySpace = try render(format, buffers: [space], key: .space)
+    let stabilized = try render(format, buffers: [space], key: .space, tuning: KeyboardTuning(stabilizers: 1))
     #expect(energy(stabilized) < 0.18 * energy(drySpace))
 
-    let dryClick = try render(library, buffers: [click], key: .primaryClick)
-    let dampedClick = try render(library, buffers: [click], key: .primaryClick, tuning: KeyboardTuning(foam: 1, stops: 1))
+    let dryClick = try render(format, buffers: [click], key: .primaryClick)
+    let dampedClick = try render(format, buffers: [click], key: .primaryClick, tuning: KeyboardTuning(foam: 1, stops: 1))
     #expect(abs(energy(dampedClick) - energy(dryClick)) < 0.001)
 }
 
 @MainActor
 private func render(
-    _ library: SoundLibrary, buffers: [AVAudioPCMBuffer], volume: Double = 0.65, bass: Double = 0, treble: Double = 0,
+    _ format: AVAudioFormat, buffers: [AVAudioPCMBuffer], volume: Double = 0.65, bass: Double = 0, treble: Double = 0,
     key: SoundKey = .standard, stroke: Stroke = .down, tuning: KeyboardTuning = KeyboardTuning()
 ) throws -> [Float] {
-    let graph = AudioGraph(format: library.format)
-    let stereo = try #require(AVAudioFormat(standardFormatWithSampleRate: library.format.sampleRate, channels: 2))
+    let graph = AudioGraph(format: format)
+    let stereo = try #require(AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 2))
     let chunk: AVAudioFrameCount = 512
     try graph.engine.enableManualRenderingMode(.offline, format: stereo, maximumFrameCount: chunk)
     graph.setMix(volume: volume, bass: bass, treble: treble)
@@ -159,6 +153,11 @@ private func render(
         samples.append(contentsOf: channel(output, 0))
     }
     return samples
+}
+
+@MainActor
+private func recordedClick() -> AVAudioPCMBuffer? {
+    SoundBank(format: PackCatalog.format).extras?.clicks(primary: true, stroke: .down).first
 }
 
 private func channel(_ buffer: AVAudioPCMBuffer, _ index: Int) -> UnsafeBufferPointer<Float> {

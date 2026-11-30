@@ -7,7 +7,9 @@ import Observation
 final class TactoController {
     private(set) var inputStatus: InputStatus = .paused
     private(set) var audioUnavailable = false
-    private(set) var previewing: SwitchProfile?
+    /// Whether the running audio graph places keys in 3D (stereo width has no effect then).
+    private(set) var spatialActive = false
+    private(set) var previewing: String?
     var showsSoundSettings = false
 
     var enabled: Bool {
@@ -20,8 +22,12 @@ final class TactoController {
             }
         }
     }
-    var profile: SwitchProfile {
-        didSet { defaults.set(profile.rawValue, forKey: "profile") }
+    /// Id of the selected sound pack.
+    var profile: String {
+        didSet {
+            defaults.set(profile, forKey: "profile")
+            audio.selectedPack = profile
+        }
     }
     var clicks: Bool {
         didSet {
@@ -47,6 +53,19 @@ final class TactoController {
             updateMix()
         }
     }
+    /// Stereo spread of the keyboard, `0...1`.
+    var stereoWidth: Double {
+        didSet {
+            defaults.set(stereoWidth, forKey: "stereoWidth")
+            audio.update(stereoWidth: stereoWidth)
+        }
+    }
+    var spatialMode: SpatialMode {
+        didSet {
+            defaults.set(spatialMode.rawValue, forKey: "spatialMode")
+            audio.update(spatialMode: spatialMode)
+        }
+    }
     var tuning: KeyboardTuning {
         didSet {
             defaults.set(try? JSONEncoder().encode(tuning), forKey: "keyboardTuning")
@@ -65,13 +84,18 @@ final class TactoController {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        defaults.register(defaults: ["enabled": true, "clicks": false, "volume": 0.65, "bass": 0, "treble": 0])
+        defaults.register(defaults: [
+            "enabled": true, "clicks": false, "volume": 0.65, "bass": 0, "treble": 0,
+            "stereoWidth": 0.4, "spatialMode": SpatialMode.automatic.rawValue,
+        ])
         enabled = defaults.bool(forKey: "enabled")
         clicks = defaults.bool(forKey: "clicks")
         volume = Self.setting(defaults.double(forKey: "volume"), in: 0...1, fallback: 0.65)
         bass = Self.setting(defaults.double(forKey: "bass"), in: -6...6, fallback: 0)
         treble = Self.setting(defaults.double(forKey: "treble"), in: -6...6, fallback: 0)
-        profile = defaults.string(forKey: "profile").flatMap(SwitchProfile.init(rawValue:)) ?? .cream
+        stereoWidth = Self.setting(defaults.double(forKey: "stereoWidth"), in: 0...1, fallback: 0.4)
+        spatialMode = defaults.string(forKey: "spatialMode").flatMap(SpatialMode.init(rawValue:)) ?? .automatic
+        profile = PackCatalog.migrate(defaults.string(forKey: "profile"))
         var savedTuning = defaults.data(forKey: "keyboardTuning")
             .flatMap { try? JSONDecoder().decode(KeyboardTuning.self, from: $0) } ?? KeyboardTuning()
         savedTuning.foam = Self.setting(savedTuning.foam, in: 0...1, fallback: 0)
@@ -79,13 +103,17 @@ final class TactoController {
         savedTuning.stabilizers = Self.setting(savedTuning.stabilizers, in: 0...1, fallback: 0)
         tuning = savedTuning
 
-        monitor.onStroke = { [weak self] key, stroke in
+        monitor.onEvent = { [weak self] event in
             guard let self, self.enabled, self.volume > 0 else { return }
-            self.audio.play(self.profile, key, stroke)
+            self.audio.play(event, pack: self.profile)
         }
+        audio.selectedPack = profile
         audio.onOutputChange = { [weak self] failed in self?.audioUnavailable = failed }
+        audio.onSpatialChange = { [weak self] spatial in self?.spatialActive = spatial }
         updateMix()
         audio.updateTuning(tuning)
+        audio.update(stereoWidth: stereoWidth)
+        audio.update(spatialMode: spatialMode)
     }
 
     func start() {
@@ -144,27 +172,30 @@ final class TactoController {
         }
     }
 
-    func preview(_ profile: SwitchProfile) {
-        if previewing == profile {
+    /// "Hello world", then Delete and Return: (keycode, ms before the press, ms before the release).
+    private static let previewTyping: [(code: UInt16, down: Int, up: Int)] = [
+        (4, 0, 67), (14, 39, 57), (37, 24, 63), (37, 39, 57), (31, 24, 63), (49, 55, 83), (13, 78, 56),
+        (31, 24, 63), (15, 39, 57), (37, 24, 63), (2, 39, 57), (51, 46, 55), (36, 100, 81),
+    ]
+
+    func preview(_ pack: String) {
+        if previewing == pack {
             endPreview()
             return
         }
         previewTask?.cancel()
         previewing = nil
-        guard audio.play(profile, .standard, .down) else { return }
-        previewing = profile
+        let typing = Self.previewTyping
+        guard audio.play(.key(code: typing[0].code, stroke: .down), pack: pack) else { return }
+        previewing = pack
         previewTask = Task { [weak self] in
-            let strikes: [(Int, SoundKey, Stroke)] = [
-                (67, .standard, .up), (39, .standard, .down), (57, .standard, .up),
-                (55, .space, .down), (83, .space, .up), (78, .standard, .down),
-                (56, .standard, .up), (24, .standard, .down), (63, .standard, .up),
-                (46, .delete, .down), (55, .delete, .up),
-                (100, .enter, .down), (81, .enter, .up),
-            ]
-            for (delay, key, stroke) in strikes {
-                try? await Task.sleep(for: .milliseconds(delay))
-                guard !Task.isCancelled, let self else { return }
-                self.audio.play(profile, key, stroke)
+            for (index, key) in typing.enumerated() {
+                let strokes: [(Int, Stroke)] = index == 0 ? [(key.up, .up)] : [(key.down, .down), (key.up, .up)]
+                for (delay, stroke) in strokes {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    guard !Task.isCancelled, let self else { return }
+                    self.audio.play(.key(code: key.code, stroke: stroke), pack: pack)
+                }
             }
             try? await Task.sleep(for: .milliseconds(140))
             if !Task.isCancelled { self?.endPreview() }

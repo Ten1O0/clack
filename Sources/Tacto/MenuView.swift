@@ -3,7 +3,8 @@ import SwiftUI
 struct MenuView: View {
     @Bindable var model: TactoController
 
-    private var accent: Color { Color(rgb: model.profile.color) }
+    private var selectedPack: PackInfo? { PackCatalog.info(model.profile) }
+    private var accent: Color { Color(hex: selectedPack?.color ?? PackCatalog.info(PackCatalog.fallback)?.color ?? "808080") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -96,9 +97,12 @@ struct MenuView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 7) {
-                    profileSection("Teclados grabados", profiles: SwitchProfile.allCases.filter(\.isRecorded))
-                    profileSection("Sonidos originales", profiles: SwitchProfile.allCases.filter { !$0.isRecorded })
-                        .padding(.top, 6)
+                    Text("Switches")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(PackCatalog.bundled) { pack in
+                        switchRow(pack).id(pack.id)
+                    }
                 }
             }
             .frame(height: 306)
@@ -106,25 +110,14 @@ struct MenuView: View {
         }
     }
 
-    private func profileSection(_ title: String, profiles: [SwitchProfile]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            ForEach(profiles, id: \.self) { profile in
-                switchRow(profile).id(profile)
-            }
-        }
-    }
-
-    private func switchRow(_ profile: SwitchProfile) -> some View {
-        let selected = model.profile == profile
-        let playing = model.previewing == profile
-        let color = Color(rgb: profile.color)
+    private func switchRow(_ pack: PackInfo) -> some View {
+        let selected = model.profile == pack.id
+        let playing = model.previewing == pack.id
+        let color = Color(hex: pack.color)
 
         return HStack(spacing: 3) {
             Button {
-                model.profile = profile
+                model.profile = pack.id
             } label: {
                 HStack(spacing: 9) {
                     ZStack {
@@ -143,9 +136,9 @@ struct MenuView: View {
                     .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(profile.title)
+                        Text(pack.title)
                             .font(.subheadline.weight(.semibold))
-                        Text(profile.detail)
+                        Text(pack.detail)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -164,7 +157,7 @@ struct MenuView: View {
             .accessibilityAddTraits(selected ? .isSelected : [])
 
             Button {
-                model.preview(profile)
+                model.preview(pack.id)
             } label: {
                 Image(systemName: playing ? "stop.fill" : "play.fill")
                     .font(.system(size: 10, weight: .semibold))
@@ -174,7 +167,7 @@ struct MenuView: View {
             .buttonStyle(.borderless)
             .foregroundStyle(playing ? color : .secondary)
             .help(playing ? "Detener muestra" : "Escuchar muestra")
-            .accessibilityLabel(playing ? "Detener muestra de \(profile.title)" : "Escuchar muestra de \(profile.title)")
+            .accessibilityLabel(playing ? "Detener muestra de \(pack.title)" : "Escuchar muestra de \(pack.title)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
@@ -189,7 +182,7 @@ struct MenuView: View {
     private var soundControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(model.profile.title)
+                Text(selectedPack?.title ?? "")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Button(model.previewing == model.profile ? "Detener" : "Escuchar ajuste",
@@ -201,6 +194,17 @@ struct MenuView: View {
             volumeControl
             soundSlider("Graves", value: $model.bass, range: -6...6, step: 1, display: decibels(model.bass))
             soundSlider("Brillo", value: $model.treble, range: -6...6, step: 1, display: decibels(model.treble))
+            percentSlider("Amplitud estéreo", value: $model.stereoWidth)
+                .disabled(model.spatialActive)
+                .help(model.spatialActive
+                    ? "Con el audio espacial activo, cada tecla ya ocupa su sitio en 3D y la amplitud no se aplica."
+                    : "Coloca cada tecla a la izquierda o a la derecha según su posición en el teclado.")
+            Picker("Audio espacial", selection: $model.spatialMode) {
+                ForEach(SpatialMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .help("Sitúa el teclado delante de ti en 3D. En automático, solo con auriculares.")
 
             Divider().padding(.vertical, 2)
 
@@ -302,7 +306,9 @@ struct MenuView: View {
 }
 
 private extension Color {
-    init(rgb: UInt32) {
+    /// `RRGGBB` hexadecimal, as stored in `pack.json`.
+    init(hex: String) {
+        let rgb = UInt32(hex, radix: 16) ?? 0x808080
         self.init(
             red: Double(rgb >> 16 & 0xFF) / 255,
             green: Double(rgb >> 8 & 0xFF) / 255,

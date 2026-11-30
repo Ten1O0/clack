@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import IOKit.hidsystem
@@ -7,9 +8,14 @@ enum InputStatus: Equatable {
     case paused, listening, needsPermission, unavailable
 }
 
+enum InputEvent: Equatable, Sendable {
+    case key(code: UInt16, stroke: Stroke)
+    case click(primary: Bool, stroke: Stroke)
+}
+
 @MainActor
 final class InputMonitor {
-    var onStroke: ((SoundKey, Stroke) -> Void)?
+    var onEvent: ((InputEvent) -> Void)?
 
     private static let log = Logger(subsystem: "local.tacto.keyboard", category: "Input")
     private static let keyMask = mask(for: [.keyDown, .keyUp])
@@ -121,7 +127,11 @@ final class InputMonitor {
             input = InputState()
             if let tap, hasListenAccess() { CGEvent.tapEnable(tap: tap, enable: true) }
         case .keyDown, .keyUp, .flagsChanged:
-            let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+            let keyboardType = Int16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeyboardType))
+            let code = InputState.physicalKeyCode(
+                UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode)),
+                isISO: KBGetLayoutType(keyboardType) == PhysicalKeyboardLayoutType(kKeyboardISO)
+            )
             if let stroke = input.keyStroke(
                 type, code: code, flags: event.flags, isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             ) {
@@ -129,12 +139,12 @@ final class InputMonitor {
                     sawKeyPress = true
                     Self.log.notice("Keyboard delivery verified")
                 }
-                onStroke?(SoundKey(keyCode: code), stroke)
+                onEvent?(.key(code: code, stroke: stroke))
             }
         case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
             let button = event.getIntegerValueField(.mouseEventButtonNumber)
             if let stroke = input.clickStroke(type, button: button) {
-                onStroke?(button == 0 ? .primaryClick : .secondaryClick, stroke)
+                onEvent?(.click(primary: button == 0, stroke: stroke))
             }
         default:
             break
@@ -145,6 +155,18 @@ final class InputMonitor {
 struct InputState {
     private var pressedKeys: Set<UInt16> = []
     private var pressedButtons: Set<Int64> = []
+
+    /// Apple ISO keyboards report `kVK_ISO_Section` (10) for the key left of 1 and
+    /// `kVK_ANSI_Grave` (50) for the key next to left Shift. Swapping them gives the code of
+    /// the physical position that `KeyLayout` expects.
+    static func physicalKeyCode(_ code: UInt16, isISO: Bool) -> UInt16 {
+        guard isISO else { return code }
+        switch code {
+        case 10: return 50
+        case 50: return 10
+        default: return code
+        }
+    }
 
     mutating func keyStroke(_ type: CGEventType, code: UInt16, flags: CGEventFlags, isRepeat: Bool) -> Stroke? {
         switch type {
