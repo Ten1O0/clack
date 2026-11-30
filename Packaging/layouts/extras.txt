@@ -1,0 +1,8 @@
+# Extras de Clack: ratón, rueda y campana. Cada nombre se pulsa --takes veces.
+# click-primary y click-secondary: pulsar y soltar el botón principal / secundario.
+# scroll: un solo paso de la rueda por toma.
+# ding: un golpe de la campana de máquina de escribir, dejándola sonar hasta que se apague.
+click-primary
+click-secondary
+scroll
+ding

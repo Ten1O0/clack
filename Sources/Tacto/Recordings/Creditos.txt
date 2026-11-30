@@ -7,7 +7,12 @@ El perfil Silent Pink del UHK60 v2 fue grabado por Josh W. Comeau para Button So
 https://buttons.joshwcomeau.com/
 https://mechvibes.com/sound-packs/uhk60-v2-silent-pink-switches
 
+Cherry MX Black (PBT), Cherry MX Blue (PBT), Cherry MX Brown (PBT), Cherry MX Red (ABS), Everglide Crystal Purple, Everglide Oreo y Topre Purple Hybrid (PBT) proceden de los packs de teclado incluidos en Mechvibes, de Hải Nguyễn. Se distribuyen bajo la licencia MIT incluida en LICENSE-Mechvibes.txt.
+https://github.com/hainguyents13/mechvibes/tree/ff1a4b3077f937fa5fc0fc4bd64f6e7637767660/soundpacks/keyboard
+
 Clack convierte los clips a PCM mono de 48 kHz, recorta el silencio inicial, aplica un breve fundido y ajusta el nivel de cada perfil en conjunto. Los picos más altos reciben una atenuación adicional para evitar saturación. Silent Pink se calibra a un nivel más bajo para conservar el carácter amortiguado.
+
+Los packs de Mechvibes conservan una muestra por tecla. En cada pack se comprueba si la mitad de liberación de cada tecla contiene un golpe propio y no solo la cola de la pulsación. Si lo cumple al menos el 70 % de las teclas, se incluyen las liberaciones válidas. Si no, el perfil suena solo al pulsar.
 
 Archivos de origen para regenerar las muestras
 
@@ -15,6 +20,27 @@ https://codeload.github.com/tplai/kbsim/tar.gz/ba103f3b0afa9dab80447aa2e7e2ed80b
 SHA-256 294360f89b52c271ab93b029141e177c13ee4668f793d4d79c066ee9301cc920
 https://downloads.mechvibes.com/sound-packs/mv-7aadbae899594d1990508bf5e71554ed/r1-ed38c7b2.zip
 SHA-256 ad8cec0ebd7e8ee18f3199261a6de33815db6f90d5fc0a46ebc136e1c670941f
+https://codeload.github.com/hainguyents13/mechvibes/tar.gz/ff1a4b3077f937fa5fc0fc4bd64f6e7637767660
+SHA-256 5f5a7667c6741041e997ecdf98e8de44dd0fed00c9bd98d49d3219424ef76ae1
 
 Con Python 3.10 o posterior y FFmpeg instalados se pueden regenerar los WAV con
-python3 Packaging/prepare-recordings.py kbsim.tar.gz silent-pink.zip
+python3 Packaging/prepare-recordings.py --kbsim kbsim.tar.gz --silent-pink silent-pink.zip --mechvibes mechvibes.tar.gz
+
+Extras
+
+Los clics de ratón y los pasos de la rueda de la carpeta extras proceden de "Computer mouse clicks and mouse wheel", grabado por khenshom con un Sennheiser MKE600 y un Zoom H5. Se distribuye bajo la licencia Creative Commons Zero (CC0 1.0), una dedicación al dominio público.
+https://freesound.org/people/khenshom/sounds/565202/
+Freesound solo permite descargar el WAV original con una cuenta, así que se usa la vista previa de alta calidad, pública (Ogg Vorbis, 48 kHz, mono).
+https://cdn.freesound.org/previews/565/565202_6652872-hq.ogg
+SHA-256 ee0cba6f8ba354597001755cd6d2bf971b00be7d1bae019af635e58c9ff739dd
+
+La fuente no indica qué botón suena en cada clic. Tiene dos clics distintos: uno más suave, el que aparece en los dobles clics, que Clack usa para el botón principal, y otro más fuerte y brillante, que usa para el secundario.
+
+La campana del ding es "typewriter-ding-near-mono", grabada por _stubb y publicada en Freesound. Clack usa la copia en WAV (48 kHz, 24 bits) de Wikimedia Commons. Se distribuye bajo la licencia Creative Commons Zero (CC0 1.0), una dedicación al dominio público.
+https://freesound.org/people/_stubb/sounds/406243/
+https://commons.wikimedia.org/wiki/File:406243_stubb_typewriter-ding-near-mono.wav
+https://upload.wikimedia.org/wikipedia/commons/9/9f/406243_stubb_typewriter-ding-near-mono.wav
+SHA-256 7e86d269c13cff5d8651718b39da728e612f22e58187780d6b098f9329d713eb
+
+Los extras se recortan como los perfiles, aunque el ding conserva hasta 1,5 s para que la campana se apague. El nivel se ajusta con los 10 ms más fuertes de cada clip, tomando como referencia una pulsación de Clack (NovelKeys Cream): los clics quedan un poco por debajo, los pasos de la rueda unos 12 dB por debajo y el ding empieza al nivel de una tecla. Se regeneran con
+python3 Packaging/prepare-extras.py --clicks 565202_6652872-hq.ogg --ding 406243_stubb_typewriter-ding-near-mono.wav

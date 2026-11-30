@@ -1,0 +1,9 @@
+{
+  "id": "buckling",
+  "title": "Resorte clásico",
+  "detail": "Buckling Spring · resonancia metálica",
+  "color": "748695",
+  "credit": "KBSim · MIT",
+  "order": 7,
+  "releases": true
+}

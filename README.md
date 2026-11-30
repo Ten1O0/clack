@@ -25,7 +25,17 @@ Los audios se reproducen localmente. Clack guarda tus preferencias de sonido y p
 
 Son aproximaciones acústicas. Los niveles de Clack se basan en las grabaciones y en el volumen de tu Mac. Los cambios de volumen en un teclado físico dependen de la construcción y de la forma de teclear. [Guía de Keychron](https://www.keychron.com/blogs/news/how-to-choose-a-custom-mechanical-keyboard) · [Comparativa de cintas y espumas](https://www.youtube.com/watch?v=QUolxC_6xGE) · [Diseño y amortiguación de teclados mecánicos](https://theses.cz/id/7t72mn/dp_2023_andrej_pillar.pdf)
 
-Las grabaciones se distribuyen con sus [créditos y licencias](Sources/Tacto/Recordings/Creditos.txt). Las fuentes y el proceso para regenerar las muestras están detallados en ese archivo.
+Clack incluye 15 perfiles grabados: siete de KBSim, Silent Pink de Button Sounds y siete packs de teclado de Mechvibes (Cherry MX Black, Blue, Brown y Red, Everglide Crystal Purple y Oreo, y Topre Purple Hybrid) con una muestra por tecla. Las grabaciones de los packs tienen licencia MIT; los clics, el scroll y la campana de `extras` son CC0. Todas se distribuyen con sus [créditos y licencias](Sources/Tacto/Recordings/Creditos.txt). Las fuentes, sus SHA-256 y el proceso para regenerar las muestras están detallados en ese archivo. Con Python 3.10 o posterior y FFmpeg, descarga los tres archivos de origen y ejecuta `python3 Packaging/prepare-recordings.py --kbsim kbsim.tar.gz --silent-pink silent-pink.zip --mechvibes mechvibes.tar.gz`.
+
+## Grabar un pack
+
+`Packaging/record-pack.py` convierte una grabación larga en un pack. Necesita Python 3.10 o posterior y FFmpeg.
+
+1. Prepara un layout: un nombre por línea, en el orden en que vas a pulsar. Puede ser el código de una tecla (`KeyA`, `Space`, `Numpad0`…) o un extra (`click-primary`, `click-secondary`, `scroll`, `ding`). [`teclado-ansi.txt`](Packaging/layouts/teclado-ansi.txt) recorre un teclado ANSI completo y [`extras.txt`](Packaging/layouts/extras.txt) el ratón, la rueda y la campana.
+2. Graba en una habitación silenciosa, con el micrófono a unos 30 cm, en WAV de 48 kHz. Pulsa y suelta cada nombre tantas veces como indique `--takes`, dejando al menos 400 ms entre una pulsación y la siguiente.
+3. Ejecuta `python3 Packaging/record-pack.py grabacion.wav Packaging/layouts/teclado-ansi.txt Sources/Tacto/Recordings/mipack --takes 3 --title "Mi teclado" --detail "Switch y teclas" --color 4C80B4`.
+
+El script detecta cada pulsación y su liberación, recorta los clips, los calibra como los demás perfiles y escribe `down-<tecla>-<n>.wav`, `up-<tecla>-<n>.wav` y `pack.json`. El nombre de la carpeta es el id del pack. Si el número de golpes no coincide con las líneas del layout multiplicadas por las tomas, se detiene e indica cuántos esperaba y cuántos ha encontrado. Con un layout de extras escribe `click-primary-down-<n>.wav`, `scroll-<n>.wav`, `ding-0.wav`… sin `pack.json`, como en la carpeta `extras`. Los extras incluidos se generan con `Packaging/prepare-extras.py` a partir de grabaciones CC0 que se detallan en los [créditos](Sources/Tacto/Recordings/Creditos.txt).
 
 ## Compilar
 
