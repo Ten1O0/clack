@@ -6,7 +6,8 @@ Clack añade sonidos de teclado mecánico mientras escribes en macOS. Requiere m
 
 1. Abre `dist/Clack.app` y pulsa el icono del teclado en la barra de menús.
 2. Pulsa **Solicitar permiso** y activa **Clack** en **Ajustes del Sistema → Privacidad y seguridad → Monitorización de entrada**. Usa **Abrir Ajustes** para volver directamente a esa pantalla. Si macOS pide salir y abrir de nuevo, vuelve a abrir `Clack.app`.
-3. En **Perfiles**, pulsa reproducir para comparar las grabaciones y selecciona la que prefieras. En **Ajustes de sonido**, modifica el teclado virtual y pulsa **Escuchar ajuste**. Los cambios se guardan y se aplican a todos los perfiles. Puedes activar los clics de ratón y trackpad por separado.
+3. En el menú, pulsa reproducir para comparar los switches y selecciona el que prefieras. Elige un nivel de volumen o ajústalo con el control deslizante.
+4. En **Ajustes…** (⌘,) tienes el resto: en **Sonido**, la salida, la mezcla, el audio espacial y el afinado del teclado virtual, que cada switch guarda por separado; en **General**, los modificadores, la campanilla de Retorno, los clics, el scroll, el atajo y el arranque al iniciar sesión; en **Suspensión**, cuándo se pausa Clack solo; y en **Estadísticas**, tu actividad diaria.
 
 Los audios se reproducen localmente. Clack guarda tus preferencias de sonido y procesa las pulsaciones en memoria para reproducirlas al momento.
 
@@ -41,4 +42,20 @@ El script detecta cada pulsación y su liberación, recorta los clips, los calib
 
 Con Swift 6 y las herramientas de línea de comandos de Xcode instaladas, ejecuta `bash Packaging/build-app.sh`. El script compila el binario universal y genera `dist/Clack.app` con una firma local ad hoc.
 
-macOS puede pedir que vuelvas a autorizar la monitorización al reemplazar una compilación firmada ad hoc. Si dispones de una identidad de firma de Apple, indica la misma en cada compilación con `CLACK_SIGN_IDENTITY` para que macOS pueda reconocer las actualizaciones como la misma app.
+Con la firma ad hoc, macOS trata cada compilación como una app distinta y retira el permiso de monitorización aunque en Ajustes siga apareciendo activado. Para evitarlo, ejecuta una vez `bash Packaging/create-signing-identity.sh`: crea en tu llavero de inicio de sesión una identidad de firma autofirmada llamada «Clack Local» (macOS pedirá tu contraseña para confiar en ella) y `build-app.sh` la usará a partir de entonces. Tras la primera compilación firmada con ella hay que conceder el permiso una última vez. Si dispones de una identidad de firma de Apple, indícala con `CLACK_SIGN_IDENTITY`, que tiene prioridad.
+
+Si el permiso aparece activado pero Clack no suena, quita Clack de la lista con «−» en Ajustes del Sistema → Privacidad y seguridad → Monitorización de entrada, vuelve a abrir la app y pulsa «Solicitar permiso».
+
+## Automatizar
+
+Una vez abierta la app `Clack.app`, puedes enviarle comandos desde Terminal, Raycast o la acción **Abrir URL** de Atajos.
+
+```sh
+open 'clack://on'             # Activar
+open 'clack://off'            # Desactivar
+open 'clack://toggle'         # Alternar
+open 'clack://profile/topre'  # Elegir el perfil Topre
+open 'clack://volume/30'      # Ajustar el volumen al 30 %
+```
+
+Para elegir un perfil, usa el nombre de su carpeta en `Sources/Tacto/Recordings/`, por ejemplo `cream` o `topre`. Clack limita el volumen al intervalo de 0 a 100 %.

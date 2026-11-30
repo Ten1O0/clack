@@ -12,4 +12,4 @@ Estados: pendiente · en curso · hecho · descartado.
 
 | # | Plan | Estado | Depende de |
 |---|------|--------|------------|
-| 01 | [Paridad con Klack y sonido realista](01-paridad-klack.md) · [spec](01-paridad-klack-spec.md) | en curso: fase 1 hecha (pendiente de escucha), fase 2 pendiente | — |
+| 01 | [Paridad con Klack y sonido realista](01-paridad-klack.md) · [spec](01-paridad-klack-spec.md) | en curso: fases 1 y 2 hechas (pendientes de prueba manual), fase 3 pendiente de decisión | — |

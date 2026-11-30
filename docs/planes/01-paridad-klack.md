@@ -714,3 +714,37 @@ Pendiente y limitaciones conocidas:
 - En Macs Intel con auriculares de cable, el modo espacial automático puede no activarse hasta el siguiente cambio de dispositivo (se trata en la tarea 12).
 - El estado «espacial activo» del menú solo se actualiza cuando arranca el motor de audio.
 - Al robar una voz (más de 16 sonidos a la vez) el sonido anterior se corta en seco.
+
+### Fase 2 — reparto y mitad de Claude (hecha el 2026-11-30)
+
+El usuario repartió la fase 2 entre dos sesiones que trabajan a la vez en el mismo árbol: Codex hace las tareas 8, 11, 15, 17, 18 y 19 (interfaz y carcasa de la app) y Claude las 9, 10, 12, 13, 14 y 16 (audio, entrada y controlador), cada una con sus ficheros. El contrato entre ambas mitades está en el código: `TactoController.onPlayed` (aviso de sonido reproducido, sin la tecla), `TactoController.pauseSummary` (motivo de la pausa automática) y las secciones de Ajustes de `SettingsSections.swift`. Antes de empezar se añadió `Packaging/create-signing-identity.sh`: una identidad de firma local estable («Clack Local») que hace que macOS conserve el permiso de monitorización entre compilaciones (comprobado).
+
+Cambios respecto al diseño en las tareas de Claude:
+
+- **Sin `@State` en las vistas:** con solo las Command Line Tools no está el plugin de macros de SwiftUI.
+- **Tarea 16:** el afinado sin cambios no se guarda (un pack sin entrada usa el afinado por defecto). Los valores guardados se sanean al cargar.
+- **Tarea 12:** un dispositivo guardado que se desconecta se conserva y Clack vuelve a él al reconectarse; mientras tanto usa la salida del sistema. Se escucha la fuente de datos del dispositivo en uso, así que el audio espacial automático detecta los auriculares de cable en Macs Intel (pendiente de la fase 1).
+- **Tarea 9:** al empezar a escuchar solo se cargan las muestras; el motor arranca con el primer sonido. Un cambio de dispositivo no despierta un motor dormido.
+- **Tarea 10:** se consideran físicos los eventos con estado de origen `hidSystemState`. Falta comprobarlo a mano con `osascript`.
+- **Tarea 14:** clics y scroll van en un tap propio, separado del teclado, para que el fallo conocido de Quartz con eventos de ratón no pueda dejar mudo el teclado. La campanilla tiene una voz propia (−6 dB) para que los clics no la corten.
+- **Tarea 13:** los disparadores solo bloquean la reproducción; el monitor sigue escuchando. «Silenciado» mira la salida del sistema (silencio o volumen 0). Concentración solo se puede activar si `Info.plist` tiene `NSFocusStatusUsageDescription` (fichero de Codex); si macOS lo deniega, el interruptor lo explica.
+
+### Fase 2 — mitad de Codex (hecha el 2026-11-30, revisada por Claude)
+
+Tareas 8, 11, 15, 17, 18 y 19 implementadas por Codex y revisadas por Claude: 55 tests de Swift y 22 de Python en verde, `build-app.sh` correcto y `clack://volume/37` comprobado en la app real.
+
+Cambios respecto al diseño:
+
+- **AppServices** (`AppServices.swift`) concentra el atajo, el inicio de sesión, las estadísticas, la bienvenida y los comandos URL, en lugar de añadir propiedades a `TactoController`.
+- **Bienvenida:** se abre como una ventana AppKit (`NSWindow` + `NSHostingController`) en lugar de una escena `Window`. Para tener estado sin la macro `@State`, `WelcomeView` usa el property wrapper `SwiftUI.State` a través de un alias.
+- **Estadísticas:** el «Total» abarca los 90 días que se guardan, y la interfaz lo indica.
+- **Retoques de la revisión:** `NSFocusStatusUsageDescription` añadido a `Info.plist` (sin esa clave el disparador de Concentración no se puede activar), eliminada la propiedad `showsSoundSettings`, que ya no se usaba, y actualizado el apartado «Usarlo» del README.
+
+Pendiente: prueba manual del atajo global, el inicio de sesión, la bienvenida, el disparador de Concentración, las pulsaciones simuladas con `osascript` y el resto de comprobaciones listadas en la mitad de Claude.
+
+### Fase 2 — correcciones tras la revisión de Codex a la mitad de Claude
+
+- **Micrófono en uso:** ya no se mira si el dispositivo de entrada está activo (lo está también cuando unos auriculares con micrófono solo reproducen música), sino si algún proceso distinto de Clack está capturando entrada (`kAudioProcessPropertyIsRunningInput`, macOS 14).
+- **Salida elegida que no arranca:** se reintenta en la misma pulsación con la salida del sistema en lugar de perder el sonido.
+- **Selector de salida:** la lista de dispositivos vive en el controlador y se actualiza al conectar o desconectar dispositivos, aunque Ajustes esté abierto.
+- **Vista previa:** suena con el afinado del switch que se escucha y, al terminar, se restaura el del seleccionado.
