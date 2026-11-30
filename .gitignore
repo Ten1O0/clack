@@ -4,3 +4,4 @@ dist/
 *.xcuserstate
 Packaging/__pycache__/
 __pycache__/
+.build-*/

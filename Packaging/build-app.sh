@@ -22,7 +22,11 @@ cp Packaging/Info.plist "$app/Contents/Info.plist"
 cp -R Sources/Tacto/Recordings "$app/Contents/Resources/"
 swift -module-cache-path "$root/.build/ModuleCache" Packaging/DrawIcon.swift "$stage/AppIcon.iconset"
 iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$stage/AppIcon.iconset"
-codesign --sign "${CLACK_SIGN_IDENTITY:-${TACTO_SIGN_IDENTITY:--}}" --timestamp=none "$app"
+identity="${CLACK_SIGN_IDENTITY:-${TACTO_SIGN_IDENTITY:-}}"
+if [[ -z "$identity" ]] && security find-identity -v -p codesigning 2>/dev/null | grep -qF '"Clack Local"'; then
+    identity="Clack Local"
+fi
+codesign --sign "${identity:--}" --timestamp=none "$app"
 codesign --verify --strict "$app"
 
 output="$root/dist/Clack.app"
