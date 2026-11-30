@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MenuView: View {
     @Bindable var model: TactoController
+    let stats: StatsStore
 
     private var selectedPack: PackInfo? { PackCatalog.info(model.profile) }
     private var accent: Color { Color(hex: selectedPack?.color ?? PackCatalog.info(PackCatalog.fallback)?.color ?? "808080") }
@@ -13,18 +14,8 @@ struct MenuView: View {
             if model.audioUnavailable {
                 notice("La salida de audio no está disponible. Prueba a cambiarla en Ajustes del Sistema.", icon: "speaker.slash")
             }
-            Picker("Vista de Clack", selection: $model.showsSoundSettings) {
-                Text("Perfiles").tag(false)
-                Text("Ajustes de sonido").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if !model.showsSoundSettings {
-                volumeControl
-                switchPicker
-            } else {
-                soundControls
-            }
+            volumeControl
+            switchPicker
             Divider()
             footer
         }
@@ -49,6 +40,13 @@ struct MenuView: View {
                 Text(statusText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if isActive {
+                    TimelineView(.everyMinute) { _ in
+                        Text("Hoy: \(stats.today.keys.formatted()) pulsaciones")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             Spacer()
             Toggle("Activar sonido de teclado", isOn: $model.enabled)
@@ -58,8 +56,14 @@ struct MenuView: View {
         }
     }
 
+    private var isActive: Bool {
+        model.enabled && model.inputStatus == .listening && model.pauseSummary == nil && model.volume > 0
+    }
+
     private var statusText: String {
-        switch model.inputStatus {
+        if let reason = model.pauseSummary { return "En pausa · \(reason)" }
+        if !model.enabled { return "Desactivado" }
+        return switch model.inputStatus {
         case .listening: model.volume > 0 ? "Activo" : "Sin volumen"
         case .paused: "En pausa"
         case .needsPermission: "Permiso pendiente"
@@ -101,7 +105,7 @@ struct MenuView: View {
                         .font(.subheadline.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     ForEach(PackCatalog.bundled) { pack in
-                        switchRow(pack).id(pack.id)
+                        SwitchRow(model: model, pack: pack).id(pack.id)
                     }
                 }
             }
@@ -110,7 +114,86 @@ struct MenuView: View {
         }
     }
 
-    private func switchRow(_ pack: PackInfo) -> some View {
+    private var volumeControl: some View {
+        let display = model.volume.formatted(.percent.precision(.fractionLength(0)))
+        return VStack(spacing: 8) {
+            Picker("Nivel de volumen", selection: Binding {
+                VolumePreset.matching(model.volume)
+            } set: { preset in
+                if let preset { model.volume = preset.value }
+            }) {
+                ForEach(VolumePreset.allCases, id: \.self) { preset in
+                    Text(preset.title).tag(Optional(preset))
+                        .help(preset.value.formatted(.percent))
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            HStack(spacing: 10) {
+                Text("Volumen")
+                    .font(.caption)
+                    .frame(width: 90, alignment: .leading)
+                    .accessibilityHidden(true)
+                Slider(value: Binding(get: { model.volume }, set: setSliderVolume), in: 0...1, step: 0.01) {
+                    Text("Volumen")
+                }
+                .labelsHidden()
+                .accessibilityValue(display)
+                Text(display)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 48, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+        }
+        .controlSize(.small)
+    }
+
+    private func setSliderVolume(_ volume: Double) {
+        let previous = model.volume
+        model.volume = volume
+        let crossedMark = [0.0, 0.5, 1.0].contains { mark in
+            (previous < mark && volume >= mark) || (previous > mark && volume <= mark)
+        }
+        if crossedMark {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+    }
+
+    private var footer: some View {
+        HStack {
+            Toggle("Clics de ratón y trackpad", isOn: $model.clicks)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+            Spacer()
+            SettingsLink { Text("Ajustes…") }
+                .buttonStyle(ActivateSettingsButtonStyle())
+                .font(.caption)
+                .keyboardShortcut(",", modifiers: .command)
+            Button("Salir") { NSApplication.shared.terminate(nil) }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .keyboardShortcut("q", modifiers: .command)
+        }
+        .controlSize(.small)
+    }
+
+    private func notice(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.05), in: .rect(cornerRadius: 8))
+    }
+}
+
+struct SwitchRow: View {
+    let model: TactoController
+    let pack: PackInfo
+
+    var body: some View {
         let selected = model.profile == pack.id
         let playing = model.previewing == pack.id
         let color = Color(hex: pack.color)
@@ -178,130 +261,44 @@ struct MenuView: View {
                 .allowsHitTesting(false)
         }
     }
+}
 
-    private var soundControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(selectedPack?.title ?? "")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Button(model.previewing == model.profile ? "Detener" : "Escuchar ajuste",
-                       systemImage: model.previewing == model.profile ? "stop.fill" : "play.fill") {
-                    model.preview(model.profile)
-                }
-                .controlSize(.small)
-            }
-            volumeControl
-            soundSlider("Graves", value: $model.bass, range: -6...6, step: 1, display: decibels(model.bass))
-            soundSlider("Brillo", value: $model.treble, range: -6...6, step: 1, display: decibels(model.treble))
-            percentSlider("Amplitud estéreo", value: $model.stereoWidth)
-                .disabled(model.spatialActive)
-                .help(model.spatialActive
-                    ? "Con el audio espacial activo, cada tecla ya ocupa su sitio en 3D y la amplitud no se aplica."
-                    : "Coloca cada tecla a la izquierda o a la derecha según su posición en el teclado.")
-            Picker("Audio espacial", selection: $model.spatialMode) {
-                ForEach(SpatialMode.allCases, id: \.self) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .help("Sitúa el teclado delante de ti en 3D. En automático, solo con auriculares.")
+enum VolumePreset: CaseIterable {
+    case soft, balanced, loud
 
-            Divider().padding(.vertical, 2)
-
-            Picker("Keycaps", selection: $model.tuning.keycaps) {
-                ForEach(KeycapWeight.allCases, id: \.self) { weight in
-                    Text(weight.title).tag(weight)
-                }
-            }
-            .help("Las teclas gruesas dan más cuerpo al golpe. Las ligeras resaltan el ataque.")
-
-            Picker("Montaje", selection: $model.tuning.mount) {
-                ForEach(PlateMount.allCases, id: \.self) { mount in
-                    Text(mount.title).tag(mount)
-                }
-            }
-            .help("Las juntas suavizan el golpe. El montaje rígido resalta su nitidez.")
-
-            percentSlider("Espuma", value: $model.tuning.foam)
-                .help("Reduce el volumen y las resonancias de la caja.")
-            Toggle("Cinta en la PCB (tape mod)", isOn: $model.tuning.tape)
-                .toggleStyle(.checkbox)
-                .help("Da más presencia a los medios para un golpe más definido.")
-            percentSlider("Topes de goma", value: $model.tuning.stops)
-                .help("Reduce el volumen del golpe al pulsar. La liberación conserva su nivel.")
-            percentSlider("Estabilizadores", value: $model.tuning.stabilizers)
-                .help("Atenúa la barra espaciadora, Retorno y Borrar.")
-
-            HStack {
-                Text("Ajustes de teclado compartidos")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Restablecer") { model.tuning = KeyboardTuning() }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .disabled(model.tuning == KeyboardTuning())
-            }
+    var value: Double {
+        switch self {
+        case .soft: 0.3
+        case .balanced: 0.6
+        case .loud: 0.9
         }
-        .controlSize(.small)
     }
 
-    private var volumeControl: some View {
-        percentSlider("Volumen", value: $model.volume, step: 0.01)
-    }
-
-    private func percentSlider(_ title: String, value: Binding<Double>, step: Double = 0.05) -> some View {
-        soundSlider(title, value: value, range: 0...1, step: step,
-                    display: value.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
-    }
-
-    private func soundSlider(
-        _ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, display: String
-    ) -> some View {
-        HStack(spacing: 10) {
-            Text(title)
-                .font(.caption)
-                .frame(width: 90, alignment: .leading)
-                .accessibilityHidden(true)
-            Slider(value: value, in: range, step: step) { Text(title) }
-                .labelsHidden()
-                .accessibilityLabel(title)
-                .accessibilityValue(display)
-            Text(display)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 48, alignment: .trailing)
-                .accessibilityHidden(true)
+    var title: String {
+        switch self {
+        case .soft: "Suave"
+        case .balanced: "Equilibrado"
+        case .loud: "Alto"
         }
-        .controlSize(.small)
     }
 
-    private func decibels(_ value: Double) -> String {
-        let rounded = Int(value.rounded())
-        return "\(rounded > 0 ? "+" : "")\(rounded) dB"
-    }
-
-    private var footer: some View {
-        HStack {
-            Toggle("Clics de ratón y trackpad", isOn: $model.clicks)
-                .toggleStyle(.checkbox)
-                .font(.caption)
-            Spacer()
-            Button("Salir") { NSApplication.shared.terminate(nil) }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                .keyboardShortcut("q", modifiers: .command)
+    static func matching(_ volume: Double) -> Self? {
+        allCases.first { preset in
+            let tolerance = 0.005
+            return (preset.value - tolerance...preset.value + tolerance).contains(volume)
         }
-        .controlSize(.small)
     }
+}
 
-    private func notice(_ title: String, icon: String) -> some View {
-        Label(title, systemImage: icon)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.primary.opacity(0.05), in: .rect(cornerRadius: 8))
+private struct ActivateSettingsButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            NSApp.activate()
+            configuration.trigger()
+        } label: {
+            configuration.label
+        }
+        .buttonStyle(.borderless)
     }
 }
 
