@@ -1,0 +1,20 @@
+Grabaciones incluidas en Clack
+
+NovelKeys Cream, Gateron Black Ink, Holy Panda, Kailh BOX Navy, Topre, Cherry MX Brown y Buckling Spring proceden de KBSim, de Thomas Lai. Se distribuyen bajo la licencia MIT incluida en LICENSE-KBSim.txt.
+https://github.com/tplai/kbsim/tree/ba103f3b0afa9dab80447aa2e7e2ed80b6bd80e4/src/assets/audio
+
+El perfil Silent Pink del UHK60 v2 fue grabado por Josh W. Comeau para Button Sounds y preparado para Mechvibes por Dimitri Bouriez. Se distribuye bajo la licencia MIT incluida en LICENSE-Button-Sounds.txt.
+https://buttons.joshwcomeau.com/
+https://mechvibes.com/sound-packs/uhk60-v2-silent-pink-switches
+
+Clack convierte los clips a PCM mono de 48 kHz, recorta el silencio inicial, aplica un breve fundido y ajusta el nivel de cada perfil en conjunto. Los picos más altos reciben una atenuación adicional para evitar saturación. Silent Pink se calibra a un nivel más bajo para conservar el carácter amortiguado.
+
+Archivos de origen para regenerar las muestras
+
+https://codeload.github.com/tplai/kbsim/tar.gz/ba103f3b0afa9dab80447aa2e7e2ed80b6bd80e4
+SHA-256 294360f89b52c271ab93b029141e177c13ee4668f793d4d79c066ee9301cc920
+https://downloads.mechvibes.com/sound-packs/mv-7aadbae899594d1990508bf5e71554ed/r1-ed38c7b2.zip
+SHA-256 ad8cec0ebd7e8ee18f3199261a6de33815db6f90d5fc0a46ebc136e1c670941f
+
+Con Python 3.10 o posterior y FFmpeg instalados se pueden regenerar los WAV con
+python3 Packaging/prepare-recordings.py kbsim.tar.gz silent-pink.zip
